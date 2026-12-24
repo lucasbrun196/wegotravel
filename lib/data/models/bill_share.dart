@@ -51,7 +51,8 @@ class BillShare {
   final bool isPaid;
   final DateTime? paidAt;
 
-  /// Permite pagamento parcial de uma cota. Null = pagou o valor cheio.
+  /// Quanto já foi pago. Com [isPaid] falso é um pagamento parcial — a cota
+  /// cresceu depois de paga. Null em cota paga = pagou o valor cheio.
   final int? paidAmountCents;
 
   /// Quando alguém adianta várias parcelas de uma vez, todas as cotas
@@ -115,6 +116,26 @@ class BillShare {
         'isOwnerShare': isOwnerShare,
         'notes': notes,
       };
+
+  /// Esta cota, recém-calculada, com o pagamento que [old] já tinha.
+  ///
+  /// O que se leva é o **valor pago**, e não a marca de pago: se a cota
+  /// cresceu depois do pagamento, a diferença fica em aberto. Copiar o
+  /// `isPaid` fazia uma conta reaberta, com gasto novo, seguir quitada.
+  BillShare withPaymentOf(BillShare old) {
+    final paid = old.effectivePaidCents;
+    if (paid <= 0 && !old.isPaid) {
+      return copyWith(receipts: old.receipts, notes: old.notes);
+    }
+    return copyWith(
+      isPaid: paid >= amountCents,
+      paidAt: old.paidAt,
+      paidAmountCents: paid,
+      paymentGroupId: old.paymentGroupId,
+      receipts: old.receipts,
+      notes: old.notes,
+    );
+  }
 
   BillShare copyWith({
     int? amountCents,

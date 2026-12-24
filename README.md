@@ -364,6 +364,10 @@ unidade que carrega valor, vencimento, marcação de pago e comprovante
 do PIX. Ids determinísticos (`parcela_pessoa`) preservam os pagamentos
 quando a conta é editada.
 
+Uma conta só está **quitada** quando nada falta em nenhuma cota. Reabrir a
+conta e lançar mais um gasto a põe em aberto de novo; ao fechar, o que já foi
+pago é descontado e só a diferença é cobrada.
+
 Valores são guardados em **centavos inteiros**. `double` acumula erro em
 divisões e conta entre amigos precisa fechar no centavo — ver
 `lib/core/utils/money.dart` e os testes em `test/bill_split_test.dart`.

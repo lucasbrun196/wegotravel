@@ -13,7 +13,6 @@ import '../../../core/theme/app_typography.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/utils/money.dart';
 import '../../../data/models/bill.dart';
-import '../../../data/models/enums.dart';
 import '../../../data/models/itinerary_enums.dart';
 import '../../../data/models/itinerary_item.dart';
 import '../../../data/models/weather.dart';
@@ -22,6 +21,7 @@ import '../../../shared/widgets/effects/fade_slide_in.dart';
 import '../../../shared/widgets/feedback/app_toast.dart';
 import '../../../shared/widgets/feedback/loading_shimmer.dart';
 import '../../../shared/widgets/layout/app_sheet.dart';
+import '../../expenses/controllers/money_controllers.dart';
 import 'itinerary_chip.dart';
 import 'weather_sheet.dart';
 
@@ -454,7 +454,7 @@ class _BillLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final settled = bill.status == BillStatus.settled;
+    final settled = ref.watch(billSummaryProvider(bill)).isSettled;
 
     return InkWell(
       onTap: () {
@@ -482,7 +482,7 @@ class _BillLine extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   Text(
-                    bill.status.label,
+                    settled ? 'Quitada' : 'Em aberto',
                     style: context.text.labelSmall?.copyWith(
                       color: settled ? context.success : AppColors.sunset,
                       fontWeight: FontWeight.w600,

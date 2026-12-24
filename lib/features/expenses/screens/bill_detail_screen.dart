@@ -247,7 +247,11 @@ class _BillHeader extends ConsumerWidget {
                   child: Text(
                     summary.isSettled
                         ? 'Quitada'
-                        : '${Money.format(summary.pendingCents)} em aberto',
+                        : summary.pendingCents == 0
+                            // Reaberta e sem gasto novo: nada falta, mas ela
+                            // ainda não foi fechada.
+                            ? 'Reaberta para lançamentos'
+                            : '${Money.format(summary.pendingCents)} em aberto',
                     style: AppTypography.numeric(
                       size: 12,
                       color: summary.isSettled ? context.success : muted,

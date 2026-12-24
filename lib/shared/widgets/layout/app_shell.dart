@@ -43,7 +43,15 @@ class AppShell extends StatelessWidget {
   Widget build(BuildContext context) {
     // A barra de cima já respeitou o entalhe da tela; a página embaixo dela
     // não pode somar a mesma folga de novo.
-    final body = MediaQuery.removePadding(context: context, removeTop: true, child: child);
+    //
+    // O `Builder` não é enfeite: o Scaffold encolhe o corpo quando o teclado
+    // sobe e zera o `viewInsets` para quem está dentro. Com o contexto daqui,
+    // de fora do Scaffold, o `removePadding` devolveria o teclado ao corpo, e
+    // o `showAppSheet` o descontaria duas vezes — o formulário abria vazio.
+    final body = Builder(
+      builder: (context) =>
+          MediaQuery.removePadding(context: context, removeTop: true, child: child),
+    );
 
     if (context.isMobile) {
       return Scaffold(

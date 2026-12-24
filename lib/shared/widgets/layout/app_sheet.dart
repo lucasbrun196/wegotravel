@@ -81,6 +81,15 @@ class _SheetBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => _SheetHeight(
+        isShort: constraints.maxHeight < _SheetHeight.shortBelow,
+        child: _content(context),
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -129,7 +138,28 @@ class _SheetBody extends StatelessWidget {
   }
 }
 
+/// Avisa o rodapé de que sobrou pouca altura — na prática, teclado aberto
+/// no celular. Mede o espaço do sheet em vez de ler o `viewInsets`, que o
+/// Scaffold da casca já zerou para quem está dentro da viagem.
+class _SheetHeight extends InheritedWidget {
+  const _SheetHeight({required this.isShort, required super.child});
+
+  static const shortBelow = 360.0;
+
+  final bool isShort;
+
+  static bool isShortOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SheetHeight>()?.isShort ?? false;
+
+  @override
+  bool updateShouldNotify(_SheetHeight oldWidget) => isShort != oldWidget.isShort;
+}
+
 /// Rodapé fixo de formulário, com ação primária à direita.
+///
+/// Com o teclado aberto em tela estreita só o botão principal fica: os dois
+/// empilhados tomariam o lugar do campo que está sendo digitado. O
+/// secundário volta quando o teclado fecha.
 class SheetActions extends StatelessWidget {
   const SheetActions({
     super.key,
@@ -150,7 +180,8 @@ class SheetActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final secondary = secondaryLabel == null
+    final isShort = _SheetHeight.isShortOf(context);
+    final secondary = secondaryLabel == null || (isShort && context.isNarrow)
         ? null
         : OutlinedButton(
             // O padding do tema é generoso para botões soltos; aqui
@@ -187,7 +218,7 @@ class SheetActions extends StatelessWidget {
     );
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, Gap.xl),
+      padding: EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, isShort ? Gap.md : Gap.xl),
       decoration: BoxDecoration(
         color: context.colors.surface,
         border: Border(top: BorderSide(color: context.colors.outline)),

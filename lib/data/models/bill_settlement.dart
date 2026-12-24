@@ -28,6 +28,11 @@ class SettlementTransfer {
 /// saem do casamento guloso entre o maior devedor e o maior credor, o que
 /// dá no máximo uma a menos que o número de pessoas.
 ///
+/// Uma conta reaberta pode já ter transferências pagas. Elas entram no saldo
+/// — quem já transferiu deve menos, quem já recebeu tem menos a receber —, e
+/// [transfers] traz só o que **ainda falta** acertar. Sem isso, um gasto novo
+/// que invertesse a dívida sumiria com o que já tinha sido pago.
+///
 /// Função pura e em centavos inteiros: a soma das partes bate com o total,
 /// e o que cada um transfere bate com o quanto ficou devendo.
 class BillSettlement {
@@ -36,10 +41,18 @@ class BillSettlement {
     required this.paidCents,
     required this.owedCents,
     required this.transfers,
+    required this.payments,
     required this.memberIds,
   });
 
-  factory BillSettlement.of(Bill bill, List<BillEntry> entries) {
+  /// [shares] são as cotas que a conta já tem, de um fechamento anterior: é
+  /// delas que saem as transferências já pagas.
+  factory BillSettlement.of(
+    Bill bill,
+    List<BillEntry> entries, {
+    List<BillShare> shares = const [],
+  }) {
+    final payments = _paymentsIn(bill, shares);
     final paid = <String, int>{};
     var total = 0;
 
@@ -80,11 +93,14 @@ class BillSettlement {
 
     // Participantes primeiro, na ordem da conta; depois quem só aparece
     // num lançamento ou só pagou algo sem entrar na divisão.
-    final memberIds = [
+    // Quem já transferiu ou recebeu também entra, mesmo fora de tudo agora:
+    // o dinheiro dele precisa voltar.
+    final memberIds = {
       ...participants,
-      ...owed.keys.where((id) => !participants.contains(id)),
-      ...paid.keys.where((id) => !participants.contains(id) && !owed.containsKey(id)),
-    ];
+      ...owed.keys,
+      ...paid.keys,
+      for (final p in payments) ...[p.fromId, p.toId],
+    }.toList();
     // Quem divide a conta mas ficou de fora de todos os lançamentos não
     // deve nada — e ainda aparece no acerto, com zero.
     for (final id in participants) {
@@ -95,7 +111,8 @@ class BillSettlement {
       totalCents: total,
       paidCents: paid,
       owedCents: owed,
-      transfers: _match(memberIds, paid, owed),
+      transfers: _match(memberIds, paid, owed, payments),
+      payments: payments,
       memberIds: memberIds,
     );
   }
@@ -103,7 +120,12 @@ class BillSettlement {
   final int totalCents;
   final Map<String, int> paidCents;
   final Map<String, int> owedCents;
+
+  /// O que ainda falta transferir.
   final List<SettlementTransfer> transfers;
+
+  /// O que já foi transferido num fechamento anterior.
+  final List<SettlementTransfer> payments;
 
   /// Todo mundo que aparece no acerto: quem divide e quem pagou.
   final List<String> memberIds;
@@ -111,6 +133,7 @@ class BillSettlement {
   int paidBy(String memberId) => paidCents[memberId] ?? 0;
   int owedBy(String memberId) => owedCents[memberId] ?? 0;
 
+  /// Só pelos lançamentos, antes de qualquer transferência.
   /// Positivo: tem a receber. Negativo: tem a pagar.
   int balanceOf(String memberId) => paidBy(memberId) - owedBy(memberId);
 
@@ -120,15 +143,34 @@ class BillSettlement {
   List<SettlementTransfer> creditsOf(String memberId) =>
       transfers.where((t) => t.toId == memberId).toList();
 
+  static List<SettlementTransfer> _paymentsIn(Bill bill, List<BillShare> shares) => [
+        for (final s in shares)
+          if (!s.isOwnerShare && s.effectivePaidCents > 0)
+            // Cota antiga não diz o credor: quem recebia era quem bancou.
+            if (s.creditorId ?? bill.paidByMemberId case final to? when to != s.memberId)
+              SettlementTransfer(
+                fromId: s.memberId,
+                toId: to,
+                amountCents: s.effectivePaidCents,
+              ),
+      ];
+
   static List<SettlementTransfer> _match(
     List<String> memberIds,
     Map<String, int> paid,
     Map<String, int> owed,
+    List<SettlementTransfer> payments,
   ) {
+    final settled = <String, int>{};
+    for (final p in payments) {
+      settled[p.fromId] = (settled[p.fromId] ?? 0) + p.amountCents;
+      settled[p.toId] = (settled[p.toId] ?? 0) - p.amountCents;
+    }
+
     final creditors = <MapEntry<String, int>>[];
     final debtors = <MapEntry<String, int>>[];
     for (final id in memberIds) {
-      final balance = (paid[id] ?? 0) - (owed[id] ?? 0);
+      final balance = (paid[id] ?? 0) - (owed[id] ?? 0) + (settled[id] ?? 0);
       if (balance > 0) creditors.add(MapEntry(id, balance));
       if (balance < 0) debtors.add(MapEntry(id, -balance));
     }
@@ -170,11 +212,22 @@ class BillSettlement {
   /// e uma "própria" por pessoa (`1_{uid}`, [BillShare.isOwnerShare]) com a
   /// parte que ela cobriu do próprio bolso — que não gera transferência,
   /// mas mantém a soma das cotas igual ao total da conta.
+  ///
+  /// A cota de uma transferência soma o que já foi pago ao que falta; quem
+  /// diz quanto dela está pago é o [BillShare.withPaymentOf]. A soma só passa
+  /// do total quando alguém pagou mais do que devia e tem troco a receber.
   List<BillShare> toShares({required String tripId, required String billId}) {
     final shares = <BillShare>[];
 
+    final gross = <(String, String), int>{};
+    for (final t in [...payments, ...transfers]) {
+      gross.update((t.fromId, t.toId), (v) => v + t.amountCents, ifAbsent: () => t.amountCents);
+    }
+
     for (final id in memberIds) {
-      final outgoing = debtsOf(id).fold<int>(0, (sum, t) => sum + t.amountCents);
+      final outgoing = gross.entries
+          .where((e) => e.key.$1 == id)
+          .fold<int>(0, (sum, e) => sum + e.value);
       final own = owedBy(id) - outgoing;
       if (own > 0) {
         shares.add(BillShare(
@@ -188,14 +241,14 @@ class BillSettlement {
       }
     }
 
-    for (final t in transfers) {
+    for (final MapEntry(key: (from, to), value: cents) in gross.entries) {
       shares.add(BillShare(
-        id: '1_${t.fromId}_${t.toId}',
+        id: '1_${from}_$to',
         billId: billId,
         tripId: tripId,
-        memberId: t.fromId,
-        creditorId: t.toId,
-        amountCents: t.amountCents,
+        memberId: from,
+        creditorId: to,
+        amountCents: cents,
       ));
     }
 
