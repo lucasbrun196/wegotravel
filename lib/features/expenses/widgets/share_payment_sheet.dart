@@ -370,6 +370,13 @@ class _ShareCheckTile extends StatelessWidget {
                           : 'Parcela ${share.installmentNumber}',
                       style: context.text.titleSmall,
                     ),
+                    // Pagou antes, e a cota aumentou: aqui só resta a diferença.
+                    if (share.effectivePaidCents > 0)
+                      Text(
+                        'já pagou ${Money.format(share.effectivePaidCents)} '
+                        'de ${Money.format(share.amountCents)}',
+                        style: context.text.bodySmall,
+                      ),
                     if (share.dueDate != null)
                       Text(
                         share.isOverdue

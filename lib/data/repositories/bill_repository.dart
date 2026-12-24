@@ -62,25 +62,45 @@ class BillRepository {
   /// Regrava a conta e recalcula as cotas **preservando os pagamentos**.
   ///
   /// Os ids das cotas são determinísticos (`parcela_pessoa`), então uma
-  /// cota já paga mantém comprovante e data mesmo se o valor mudar.
+  /// cota já paga mantém comprovante e data mesmo se o valor mudar. Se ele
+  /// aumentar, a diferença fica em aberto.
   Future<void> updateBill(String tripId, Bill bill) async {
-    final regenerated = !bill.isAccumulating
-        ? bill.generateShares(tripId: tripId)
-        : bill.status == BillStatus.open
-            ? <BillShare>[]
-            : await _settlementShares(tripId, bill);
-
     final batch = _refs.db.batch();
     batch.set(_refs.bill(tripId, bill.id), bill.toMap(), SetOptions(merge: true));
-    await _replaceShares(batch, tripId, bill, regenerated);
+
+    if (bill.isAccumulating && bill.status == BillStatus.open) {
+      // Conta reaberta guarda as cotas do último fechamento: são elas que
+      // lembram quem já pagou, e o próximo fechamento precisa disso. Só uma
+      // conta que acabou de virar "aberta" tem cotas de sobra para apagar.
+      final stored = await _refs.bill(tripId, bill.id).get();
+      if (!Bill.fromDoc(stored).isAccumulating) {
+        _replaceShares(batch, tripId, bill, await _readShares(tripId, bill.id), const []);
+      }
+    } else {
+      final existing = await _readShares(tripId, bill.id);
+      final regenerated = bill.isAccumulating
+          ? (await _settle(tripId, bill, existing)).toShares(tripId: tripId, billId: bill.id)
+          : bill.generateShares(tripId: tripId);
+      _replaceShares(batch, tripId, bill, existing, regenerated);
+    }
+
     await batch.commit();
   }
 
-  /// As cotas do acerto de uma conta aberta, a partir dos lançamentos.
-  Future<List<BillShare>> _settlementShares(String tripId, Bill bill) async {
+  Future<List<BillShare>> _readShares(String tripId, String billId) async {
+    final snap = await _refs.shares(tripId, billId).get();
+    return snap.docs.map(BillShare.fromDoc).toList();
+  }
+
+  /// O acerto de uma conta aberta, a partir dos lançamentos e do que já foi
+  /// pago nas cotas de um fechamento anterior.
+  Future<BillSettlement> _settle(String tripId, Bill bill, List<BillShare> existing) async {
     final entries = await _refs.entries(tripId, bill.id).get();
-    return BillSettlement.of(bill, entries.docs.map(BillEntry.fromDoc).toList())
-        .toShares(tripId: tripId, billId: bill.id);
+    return BillSettlement.of(
+      bill,
+      entries.docs.map(BillEntry.fromDoc).toList(),
+      shares: existing,
+    );
   }
 
   /// Troca as cotas da conta por [regenerated], levando o pagamento de
@@ -92,43 +112,31 @@ class BillRepository {
   /// credor — e não o mesmo id: no acerto de conta aberta, a cota antiga
   /// `1_{uid}` (de quando só quem bancou a conta recebia) vira
   /// `1_{uid}_{credor}`, e o pagamento dela não pode se perder.
-  Future<void> _replaceShares(
+  void _replaceShares(
     WriteBatch batch,
     String tripId,
     Bill bill,
+    List<BillShare> existing,
     List<BillShare> regenerated,
-  ) async {
-    final existing = await _refs.shares(tripId, bill.id).get();
-
+  ) {
     String key(BillShare s) => [
           s.installmentNumber ?? 1,
           s.memberId,
           s.isOwnerShare ? '' : s.creditorId ?? bill.paidByMemberId,
         ].join('_');
 
-    final byKey = {
-      for (final doc in existing.docs) key(BillShare.fromDoc(doc)): BillShare.fromDoc(doc),
-    };
+    final byKey = {for (final share in existing) key(share): share};
 
     final keep = <String>{};
     for (final share in regenerated) {
       keep.add(share.id);
       final old = byKey[key(share)];
-      final merged = old == null
-          ? share
-          : share.copyWith(
-              isPaid: old.isPaid,
-              paidAt: old.paidAt,
-              paidAmountCents: old.paidAmountCents,
-              paymentGroupId: old.paymentGroupId,
-              receipts: old.receipts,
-              notes: old.notes,
-            );
+      final merged = old == null ? share : share.withPaymentOf(old);
       batch.set(_refs.shares(tripId, bill.id).doc(share.id), merged.toMap());
     }
 
-    for (final doc in existing.docs) {
-      if (!keep.contains(doc.id)) batch.delete(doc.reference);
+    for (final share in existing) {
+      if (!keep.contains(share.id)) batch.delete(_refs.shares(tripId, bill.id).doc(share.id));
     }
   }
 
@@ -264,6 +272,9 @@ class BillRepository {
       batch.update(_refs.shares(tripId, share.billId).doc(share.id), {
         'isPaid': true,
         'paidAt': when,
+        // O valor fica gravado: se a cota mudar depois, é ele que diz
+        // quanto falta. Também completa um pagamento que era parcial.
+        'paidAmountCents': share.amountCents,
         'paymentGroupId': groupId,
         if (receipts.isNotEmpty)
           'receipts': [...share.receipts, ...receipts].map((r) => r.toMap()).toList(),
@@ -297,11 +308,11 @@ class BillRepository {
   }
 
   /// Fecha uma conta aberta: congela o total e gera o acerto — quem
-  /// transfere quanto para quem, conforme quem bancou cada lançamento.
+  /// transfere quanto para quem, conforme quem bancou cada lançamento e o
+  /// que já tinha sido pago antes de uma reabertura.
   Future<void> closeAccumulatingBill(String tripId, Bill bill) async {
-    final entries = await _refs.entries(tripId, bill.id).get();
-    final settlement =
-        BillSettlement.of(bill, entries.docs.map(BillEntry.fromDoc).toList());
+    final existing = await _readShares(tripId, bill.id);
+    final settlement = await _settle(tripId, bill, existing);
 
     final batch = _refs.db.batch();
     batch.update(_refs.bill(tripId, bill.id), {
@@ -309,17 +320,19 @@ class BillRepository {
       'totalAmountCents': settlement.totalCents,
       'updatedAt': FieldValue.serverTimestamp(),
     });
-    await _replaceShares(
+    _replaceShares(
       batch,
       tripId,
       bill,
+      existing,
       settlement.toShares(tripId: tripId, billId: bill.id),
     );
 
     await batch.commit();
   }
 
-  /// Reabre a conta para continuar lançando.
+  /// Reabre a conta para continuar lançando. As cotas ficam: guardam o que
+  /// já foi pago, para o próximo fechamento descontar.
   Future<void> reopenBill(String tripId, String billId) =>
       _refs.bill(tripId, billId).update({
         'status': BillStatus.open.name,

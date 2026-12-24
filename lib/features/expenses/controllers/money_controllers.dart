@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/providers.dart';
 import '../../../data/models/bill.dart';
 import '../../../data/models/bill_share.dart';
+import '../../../data/models/enums.dart';
 
 /// Todas as cotas da viagem em um único stream.
 ///
@@ -38,6 +39,7 @@ class BillSummary {
     required this.ownerCents,
     required this.shareCount,
     required this.paidCount,
+    this.isClosed = true,
   });
 
   final int totalCents;
@@ -48,12 +50,18 @@ class BillSummary {
   final int shareCount;
   final int paidCount;
 
+  /// Falso enquanto a conta aberta ainda recebe lançamentos — inclusive
+  /// depois de reaberta.
+  final bool isClosed;
+
   int get pendingCents => (totalCents - paidCents).clamp(0, totalCents);
 
   /// Fração quitada, de 0 a 1.
   double get progress => totalCents <= 0 ? 0 : (paidCents / totalCents).clamp(0.0, 1.0);
 
-  bool get isSettled => totalCents > 0 && pendingCents == 0;
+  /// Tudo pago. Uma conta reaberta nunca está quitada: o que entrou depois
+  /// ainda não foi dividido, e as cotas são as do fechamento anterior.
+  bool get isSettled => isClosed && totalCents > 0 && pendingCents == 0;
 
   static const empty = BillSummary(
     totalCents: 0,
@@ -64,6 +72,8 @@ class BillSummary {
   );
 
   factory BillSummary.from(Bill bill, List<BillShare> shares) {
+    final isClosed = !bill.isAccumulating || bill.status == BillStatus.settled;
+
     if (shares.isEmpty) {
       return BillSummary(
         totalCents: bill.chargedTotalCents,
@@ -71,28 +81,33 @@ class BillSummary {
         ownerCents: 0,
         shareCount: 0,
         paidCount: 0,
+        isClosed: isClosed,
       );
     }
 
-    var total = 0;
-    var paid = 0;
+    var sum = 0;
+    var pending = 0;
     var owner = 0;
     var paidCount = 0;
 
     for (final s in shares) {
-      total += s.amountCents;
+      sum += s.amountCents;
       // A cota de quem bancou não gera transferência: conta como paga.
       if (s.isOwnerShare) {
         owner += s.amountCents;
-        paid += s.amountCents;
         paidCount++;
-      } else if (s.isPaid) {
-        paid += s.effectivePaidCents;
-        paidCount++;
-      } else {
-        paid += s.paidAmountCents ?? 0;
+        continue;
       }
+      // Pelo que falta em cada cota, e não pelo que foi pago: quem pagou a
+      // mais não quita a parte de outra pessoa.
+      pending += s.remainingCents;
+      if (s.isPaid) paidCount++;
     }
+
+    // Em conta aberta o total são os lançamentos: depois de reaberta, as
+    // cotas ainda não sabem do que foi lançado.
+    final total = bill.isAccumulating ? bill.entriesTotalCents : sum;
+    final paid = (isClosed ? total - pending : sum - pending).clamp(0, total);
 
     return BillSummary(
       totalCents: total,
@@ -100,6 +115,7 @@ class BillSummary {
       ownerCents: owner,
       shareCount: shares.length,
       paidCount: paidCount,
+      isClosed: isClosed,
     );
   }
 }

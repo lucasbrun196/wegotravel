@@ -27,9 +27,12 @@ enum BillType {
   final IconData icon;
 }
 
+/// Se a conta ainda aceita lançamentos. **Não** diz se foi paga: `settled` é
+/// só "fechada e dividida", e o nome ficou porque é o que está gravado. Quem
+/// sabe se a conta está quitada é o `BillSummary.isSettled`.
 enum BillStatus {
   open(label: 'Em aberto', color: AppColors.sunset),
-  settled(label: 'Quitada', color: AppColors.success);
+  settled(label: 'Fechada', color: AppColors.success);
 
   const BillStatus({required this.label, required this.color});
 

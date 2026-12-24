@@ -72,7 +72,7 @@ class BillRow extends ConsumerWidget {
                       fontWeight: FontWeight.w600,
                     ),
                   )
-                else if (summary.shareCount > 0 && summary.paidCents > 0)
+                else if (summary.paidCents > 0 && summary.pendingCents > 0)
                   Text(
                     'falta ${Money.format(summary.pendingCents)}',
                     style: AppTypography.numeric(size: 12, color: muted),
@@ -87,7 +87,9 @@ class BillRow extends ConsumerWidget {
 
   /// "Hospedagem, parcela 2/6, vence 12/10"
   static String _details(Bill bill, List<BillShare> shares) {
-    if (bill.isAccumulating && shares.isEmpty) {
+    // Reaberta, ela tem as cotas do fechamento anterior, mas voltou a ser
+    // uma conta que recebe lançamentos.
+    if (bill.isAccumulating && (shares.isEmpty || bill.status == BillStatus.open)) {
       return [
         bill.categoriesLabel,
         bill.status == BillStatus.settled

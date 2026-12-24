@@ -32,7 +32,7 @@ class SettlementSection extends ConsumerWidget {
     final shares = ref.watch(billSharesProvider(bill.id)).valueOrNull;
     if (entries == null || shares == null) return const SizedBox.shrink();
 
-    final settlement = BillSettlement.of(bill, entries);
+    final settlement = BillSettlement.of(bill, entries, shares: shares);
     final membersById = ref.watch(membersByIdProvider);
     final ledger = _Ledger(bill, shares);
 
@@ -80,12 +80,6 @@ class _Ledger {
 
   List<BillShare> creditsOf(String id) =>
       shares.where((s) => !s.isOwnerShare && receiverOf(s) == id).toList();
-
-  /// A parte da pessoa na conta: o que ela cobriu sozinha mais o que
-  /// transfere.
-  int partOf(String id) => shares
-      .where((s) => s.memberId == id)
-      .fold<int>(0, (sum, s) => sum + s.amountCents);
 
   static int pending(List<BillShare> list) =>
       list.where((s) => !s.isPaid).fold<int>(0, (sum, s) => sum + s.remainingCents);
@@ -190,6 +184,7 @@ class _PersonSheet extends ConsumerWidget {
     final entries = ref.watch(billEntriesProvider(bill.id)).valueOrNull ?? const [];
     final shares = ref.watch(billSharesProvider(bill.id)).valueOrNull ?? const <BillShare>[];
     final membersById = ref.watch(membersByIdProvider);
+    final settlement = BillSettlement.of(bill, entries);
     final ledger = _Ledger(bill, shares);
     final debts = ledger.debtsOf(memberId);
     final credits = ledger.creditsOf(memberId);
@@ -208,12 +203,12 @@ class _PersonSheet extends ConsumerWidget {
                     Expanded(
                       child: _Stat(
                         label: 'Pagou',
-                        cents: BillSettlement.of(bill, entries).paidBy(memberId),
+                        cents: settlement.paidBy(memberId),
                       ),
                     ),
                     Gap.hMd,
                     Expanded(
-                      child: _Stat(label: 'Parte na conta', cents: ledger.partOf(memberId)),
+                      child: _Stat(label: 'Parte na conta', cents: settlement.owedBy(memberId)),
                     ),
                   ],
                 ),
@@ -324,6 +319,8 @@ class _TransferTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final paid = share.isPaid;
+    // Pagou, e a cota cresceu numa reabertura: o que importa é o que falta.
+    final partial = !paid && share.effectivePaidCents > 0;
 
     return Padding(
       padding: const EdgeInsets.only(bottom: Gap.sm),
@@ -357,9 +354,11 @@ class _TransferTile extends StatelessWidget {
                     Text(
                       paid
                           ? 'pago'
-                          : showPix
-                              ? other?.pixKey ?? 'Chave PIX não cadastrada'
-                              : 'pendente',
+                          : partial
+                              ? 'falta, já pagou ${Money.format(share.effectivePaidCents)}'
+                              : showPix
+                                  ? other?.pixKey ?? 'Chave PIX não cadastrada'
+                                  : 'pendente',
                       style: context.text.bodySmall?.copyWith(
                         color: paid ? context.success : null,
                       ),
@@ -371,7 +370,7 @@ class _TransferTile extends StatelessWidget {
               ),
               Gap.hSm,
               Text(
-                Money.format(share.amountCents),
+                Money.format(paid ? share.amountCents : share.remainingCents),
                 style: AppTypography.money(
                   size: 16,
                   color: paid ? context.success : context.colors.onSurface,
