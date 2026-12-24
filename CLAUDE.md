@@ -49,6 +49,12 @@ Diálogos e bottom sheets são montados no overlay do Navigator raiz, **fora** d
 escopo da viagem; `showAppSheet` reembrulha o `ProviderContainer` de quem abriu.
 Chamar `showDialog` direto dentro de uma viagem quebra na hora de salvar.
 
+**O teclado só pode ser descontado uma vez.** O bottom sheet abre dentro do
+Scaffold da casca, que já encolhe o corpo e zera o `viewInsets`. Um
+`MediaQuery.removePadding` feito com o contexto de fora do Scaffold devolve o
+teclado para o corpo, e o formulário abre vazio no celular — é por isso que o
+`AppShell` usa um `Builder` ali.
+
 **Dinheiro é sempre `int` de centavos.** `double` não fecha 9000/6/4. Converter
 para texto só na exibição, via `Money.format`. `Money.divide` distribui o resto
 um centavo por vez, então a soma bate exatamente com o total.
@@ -60,6 +66,14 @@ dele foi o que fez R$ 9.950,00 virar R$ 9.950,04. Não existe conceito de juros.
 
 **Ids de cota são determinísticos**: `'{parcela}_{uid}'`. É o que preserva o
 pagamento, o comprovante e a marcação de pago quando a conta é editada.
+
+**"Fechada" não é "quitada".** `BillStatus.settled` só diz que a conta aberta
+foi fechada e dividida; quem sabe se está paga é `BillSummary.isSettled`, que
+olha o que falta em cada cota. Ao recalcular cotas, leve o **valor** pago
+(`BillShare.withPaymentOf`), nunca o `isPaid`: copiar a marca fazia a conta
+reaberta com gasto novo continuar quitada. E o refechamento passa as cotas
+antigas ao `BillSettlement.of`, porque o gasto novo pode inverter quem deve —
+por isso as cotas de uma conta reaberta não são apagadas.
 
 **Nas regras do Firestore, `delete` fica separado de `create, update`.** Em uma
 exclusão o `request.resource` é nulo, então qualquer validação que olhe os
